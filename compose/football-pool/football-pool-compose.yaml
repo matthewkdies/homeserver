@@ -56,7 +56,7 @@ services:
       interval: 10s
       retries: 10
     volumes:
-      - football-pool-data:/var/lib/postgresql/data:rw
+      - football-pool-data:/var/lib/postgresql:rw
     secrets:
       - db_user
       - db_pass

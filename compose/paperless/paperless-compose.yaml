@@ -75,7 +75,7 @@ services:
     container_name: paperless-postgres
     hostname: paperless-postgres
     volumes:
-      - paperless_postgres:/var/lib/postgresql/data
+      - paperless_postgres:/var/lib/postgresql
     secrets:
       - paperless_postgres_user
       - paperless_postgres_password

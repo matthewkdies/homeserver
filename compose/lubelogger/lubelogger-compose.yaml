@@ -51,7 +51,7 @@ services:
       timeout: 5s
       retries: 5
     volumes:
-      - lubelogger_pg_data:/var/lib/postgresql/data
+      - lubelogger_pg_data:/var/lib/postgresql
       - /etc/localtime:/etc/localtime:ro
     secrets:
       - postgres_user
