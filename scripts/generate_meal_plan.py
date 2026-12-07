@@ -24,6 +24,8 @@ import datetime
 import json
 import os
 import sys
+import time
+from collections.abc import Callable
 from typing import Any
 
 import requests
@@ -195,14 +197,29 @@ class MealieClient:
 
         return recipes
 
-    def get_recent_mealplans(self, limit: int = 150) -> list[dict[str, Any]]:
-        """Queries recent meal plan entries from Mealie to determine recipe recency."""
-        url = f"{self.base_url}/api/households/mealplans"
-        params = {"perPage": limit, "orderBy": "date", "orderDirection": "desc"}
-        resp = self.session.get(url, headers=self.headers, params=params, timeout=self.timeout)
-        resp.raise_for_status()
-        data = resp.json()
-        return data.get("items", [])
+    def get_all_mealplans(self, per_page: int = 200) -> list[dict[str, Any]]:
+        """Fetches all meal plan entries from Mealie using pagination to determine full recipe recency."""
+        entries: list[dict[str, Any]] = []
+        page = 1
+
+        while True:
+            url = f"{self.base_url}/api/households/mealplans"
+            params = {"page": page, "perPage": per_page, "orderBy": "date", "orderDirection": "desc"}
+            resp = self.session.get(url, headers=self.headers, params=params, timeout=self.timeout)
+            resp.raise_for_status()
+            data = resp.json()
+
+            items = data.get("items", [])
+            if not items:
+                break
+            entries.extend(items)
+
+            total_pages = data.get("total_pages", data.get("totalPages", 1))
+            if page >= total_pages or len(items) < per_page:
+                break
+            page += 1
+
+        return entries
 
     def get_existing_mealplans(self, start_date: str, end_date: str) -> list[dict[str, Any]]:
         """Queries existing meal plan entries within date range."""
@@ -244,7 +261,7 @@ def get_recipe_last_made_map(mealplan_items: list[dict[str, Any]]) -> dict[str, 
     for entry in mealplan_items:
         rid = entry.get("recipeId")
         dt = entry.get("date")
-        if rid and dt and rid not in last_made:
+        if rid and dt and (rid not in last_made or dt > last_made[rid]):
             last_made[rid] = dt
     return last_made
 
@@ -304,6 +321,50 @@ def validate_gemini_selection(
     return valid, invalid
 
 
+DEFAULT_GEMINI_MODELS: tuple[str, ...] = (
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+)
+
+TRANSIENT_RETRY_CODES = {500, 503, 504}
+IMMEDIATE_FALLBACK_CODES = {404, 429}
+
+
+def get_gemini_model_chain(preferred_model: str | None = None) -> list[str]:
+    """Returns ordered Gemini models to try (newest/best first, with fallback)."""
+    env_model = preferred_model if preferred_model is not None else os.environ.get("GEMINI_MODEL")
+    chain: list[str] = []
+    if env_model:
+        for m in env_model.split(","):
+            m = m.strip()
+            if m and m not in chain:
+                chain.append(m)
+    for m in DEFAULT_GEMINI_MODELS:
+        if m not in chain:
+            chain.append(m)
+    return chain
+
+
+def _classify_gemini_error(exc: Exception) -> str:
+    """Classifies a Gemini API error as 'retry', 'fallback', or 'fatal'."""
+    code = getattr(exc, "code", None)
+    if code in TRANSIENT_RETRY_CODES:
+        return "retry"
+    if code in IMMEDIATE_FALLBACK_CODES:
+        return "fallback"
+
+    msg = str(exc).upper()
+    if any(
+        tok in msg for tok in ("503", "500", "504", "UNAVAILABLE", "OVERLOADED", "HIGH DEMAND", "DEADLINE_EXCEEDED")
+    ):
+        return "retry"
+    if any(tok in msg for tok in ("429", "RESOURCE_EXHAUSTED", "QUOTA", "404", "NOT_FOUND")):
+        return "fallback"
+    return "fatal"
+
+
 def generate_plan_with_gemini(
     api_key: str,
     recipe_catalog: list[dict[str, Any]],
@@ -311,12 +372,16 @@ def generate_plan_with_gemini(
     goals: str,
     skip_map: dict[str, str],
     last_made_map: dict[str, str] | None = None,
+    models: list[str] | None = None,
+    client: Any = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    max_retries_per_model: int = 2,
 ) -> PlanResponse:
-    """Calls Gemini API using structured JSON output to assign recipes to cook dates."""
-    if not genai:
-        raise RuntimeError("google-genai package is not installed. Run with 'uv run --with google-genai'.")
-
-    client = genai.Client(api_key=api_key)
+    """Calls Gemini API using structured JSON output to assign recipes to cook dates, with model fallback."""
+    if client is None:
+        if not genai:
+            raise RuntimeError("google-genai package is not installed. Run with 'uv run --with google-genai'.")
+        client = genai.Client(api_key=api_key)
     last_made_map = last_made_map or {}
 
     # Prepare compact catalog representation to fit token budgets efficiently
@@ -370,26 +435,53 @@ def generate_plan_with_gemini(
         "7. Return the plan conforming strictly to the requested JSON schema."
     )
 
-    model_name = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
-    response = client.models.generate_content(
-        model=model_name,
-        contents=[
-            types.Content(
-                role="user",
-                parts=[types.Part.from_text(text=json.dumps(prompt_data))],
-            )
-        ],
-        config=types.GenerateContentConfig(
-            system_instruction=system_instruction,
-            response_mime_type="application/json",
-            response_schema=PlanResponse,
-            temperature=0.4,
-        ),
-    )
+    contents = [
+        types.Content(
+            role="user",
+            parts=[types.Part.from_text(text=json.dumps(prompt_data))],
+        )
+    ]
 
-    # Parse and validate response text against Pydantic schema
-    raw_json = response.text
-    return PlanResponse.model_validate_json(raw_json)
+    model_chain = models if models is not None else get_gemini_model_chain()
+    last_error: Exception | None = None
+
+    for model_name in model_chain:
+        config_kwargs: dict[str, Any] = {
+            "system_instruction": system_instruction,
+            "response_mime_type": "application/json",
+            "response_schema": PlanResponse,
+        }
+        # Gemini 4 models do not accept/use custom sampling temperature
+        if not model_name.startswith("gemini-4"):
+            config_kwargs["temperature"] = 0.4
+        config = types.GenerateContentConfig(**config_kwargs)
+
+        for attempt in range(1, max_retries_per_model + 1):
+            try:
+                print(f"  [>] Trying {model_name} (attempt {attempt}/{max_retries_per_model})...")
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=config,
+                )
+                print(f"  [✓] Plan generated with {model_name}.")
+                return PlanResponse.model_validate_json(response.text)
+            except Exception as exc:
+                last_error = exc
+                kind = _classify_gemini_error(exc)
+                if kind == "fatal":
+                    raise
+                if kind == "retry" and attempt < max_retries_per_model:
+                    delay = 2.0 * attempt
+                    print(f"  [!] {model_name} transient error ({exc}); retrying in {delay:.0f}s...", file=sys.stderr)
+                    sleep_fn(delay)
+                    continue
+                print(f"  [!] {model_name} unavailable ({exc}); falling back to next model...", file=sys.stderr)
+                break
+
+    if last_error is not None:
+        raise last_error
+    raise RuntimeError("No Gemini models configured to try.")
 
 
 # --------------------------------------------------------------------------
@@ -576,13 +668,20 @@ def main():
 
     print(f"[+] Found {len(catalog)} recipes in Mealie.")
 
-    # Fetch recent meal plan history to track when recipes were last made
-    print("[+] Fetching meal plan history to determine recipe recency...")
+    # Fetch full meal plan history to track when recipes were last made
+    print("[+] Fetching full meal plan history to determine recipe recency...")
     last_made_map: dict[str, str] = {}
     try:
-        recent_entries = mealie.get_recent_mealplans(limit=150)
-        last_made_map = get_recipe_last_made_map(recent_entries)
-        print(f"[+] Loaded recency history for {len(last_made_map)} recipes.")
+        all_entries = mealie.get_all_mealplans()
+        last_made_map = get_recipe_last_made_map(all_entries)
+        eligible_recipes = [r for r in catalog if is_dinner_eligible(r, goals)]
+        eligible_with_history = sum(1 for r in eligible_recipes if last_made_map.get(r.get("id")) or r.get("lastMade"))
+        eligible_untried = len(eligible_recipes) - eligible_with_history
+        print(f"[+] Loaded {len(all_entries)} meal plan entries ({len(last_made_map)} unique recipes).")
+        print(
+            f"[+] Dinner-eligible catalog: {len(eligible_recipes)} recipes "
+            f"({eligible_with_history} previously made, {eligible_untried} untried)."
+        )
     except Exception as exc:
         print(
             f"[!] Warning: Could not fetch meal plan history ({exc}); proceeding without recency data.", file=sys.stderr
@@ -591,9 +690,9 @@ def main():
     catalog_map = {r["id"]: r for r in catalog if r.get("id")}
 
     # Gemini Selection Loop (with re-roll support)
-    model_name = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    model_chain = get_gemini_model_chain()
     while True:
-        print(f"\n[+] Consulting Google Gemini ({model_name}) for recipe selection...")
+        print(f"\n[+] Consulting Google Gemini ({' -> '.join(model_chain)}) for recipe selection...")
         try:
             plan_response = generate_plan_with_gemini(
                 api_key=gemini_key,
@@ -602,6 +701,7 @@ def main():
                 goals=goals,
                 skip_map=skip_map,
                 last_made_map=last_made_map,
+                models=model_chain,
             )
         except Exception as exc:
             print(f"[!] Gemini generation failed: {exc}", file=sys.stderr)

@@ -2,10 +2,13 @@ import datetime
 
 import pytest
 from generate_meal_plan import (
+    DEFAULT_GEMINI_MODELS,
     MealieClient,
     build_mealplan_entry,
     calculate_planning_window,
     format_recipe_time,
+    generate_plan_with_gemini,
+    get_gemini_model_chain,
     get_recipe_last_made_map,
     get_season_context,
     is_dinner_eligible,
@@ -158,14 +161,50 @@ def test_is_dinner_eligible():
 
 def test_get_recipe_last_made_map():
     mealplan_items = [
-        {"date": "2026-11-05", "recipeId": "rec-1"},
+        {"date": "2026-09-01", "recipeId": "rec-1"},  # older entry appearing first
         {"date": "2026-10-20", "recipeId": "rec-2"},
-        {"date": "2026-09-01", "recipeId": "rec-1"},  # older entry for rec-1
+        {"date": "2026-11-05", "recipeId": "rec-1"},  # newer entry appearing later
     ]
     last_made = get_recipe_last_made_map(mealplan_items)
     assert last_made["rec-1"] == "2026-11-05"
     assert last_made["rec-2"] == "2026-10-20"
     assert len(last_made) == 2
+
+
+def test_pagination_mealplans_multiple_pages():
+    class FakeSession:
+        def __init__(self):
+            self.calls = 0
+
+        def get(self, url, headers=None, params=None, timeout=None):
+            page = params.get("page", 1)
+            self.calls += 1
+
+            class FakeResponse:
+                def raise_for_status(self):
+                    pass
+
+                def json(self):
+                    if page == 1:
+                        return {
+                            "page": 1,
+                            "total_pages": 2,
+                            "items": [{"date": "2026-12-01", "recipeId": f"r1-{i}"} for i in range(200)],
+                        }
+                    elif page == 2:
+                        return {
+                            "page": 2,
+                            "total_pages": 2,
+                            "items": [{"date": "2025-05-01", "recipeId": f"r2-{i}"} for i in range(44)],
+                        }
+                    return {"page": page, "total_pages": 2, "items": []}
+
+            return FakeResponse()
+
+    client = MealieClient(base_url="https://fake.mealie", api_token="fake", session=FakeSession())
+    all_entries = client.get_all_mealplans(per_page=200)
+    assert len(all_entries) == 244
+    assert client.session.calls == 2
 
 
 def test_pagination_multiple_pages():
@@ -194,3 +233,108 @@ def test_pagination_multiple_pages():
     all_recipes = client.get_all_recipes()
     assert len(all_recipes) == 150
     assert client.session.calls == 2
+
+
+def test_get_gemini_model_chain(monkeypatch):
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    chain = get_gemini_model_chain()
+    assert chain == list(DEFAULT_GEMINI_MODELS)
+    assert chain[0] == "gemini-4-hydrogen"
+    assert chain[-1] == "gemini-3.5-flash-lite"
+
+    # Explicit override prepends and deduplicates
+    chain_override = get_gemini_model_chain(preferred_model="gemini-3.6-flash")
+    assert chain_override[0] == "gemini-3.6-flash"
+    assert chain_override.count("gemini-3.6-flash") == 1
+    assert "gemini-4-hydrogen" in chain_override
+
+    # Comma-separated env override
+    monkeypatch.setenv("GEMINI_MODEL", "custom-model, gemini-3.8-flash")
+    chain_env = get_gemini_model_chain()
+    assert chain_env[:2] == ["custom-model", "gemini-3.8-flash"]
+    assert chain_env.count("gemini-3.8-flash") == 1
+
+
+def test_generate_plan_fallback_and_gemini4_config():
+    class FakeAPIError(Exception):
+        def __init__(self, code, message):
+            super().__init__(f"{code} {message}")
+            self.code = code
+
+    calls = []
+    sleeps = []
+
+    class FakeModels:
+        def generate_content(self, model, contents, config):
+            calls.append((model, config))
+            if model == "gemini-4-hydrogen":
+                raise FakeAPIError(503, "UNAVAILABLE: high demand")
+            if model == "gemini-3.8-flash":
+                raise FakeAPIError(429, "RESOURCE_EXHAUSTED: quota")
+
+            class FakeResp:
+                text = (
+                    '{"selected_meals": [{"date": "2026-12-07", "recipe_id": "r-1", '
+                    '"recipe_name": "Chili", "rationale": "Cozy"}], "summary_of_week": "Warm"}'
+                )
+
+            return FakeResp()
+
+    class FakeClient:
+        models = FakeModels()
+
+    plan = generate_plan_with_gemini(
+        api_key="fake-key",  # pragma: allowlist secret
+        recipe_catalog=[{"id": "r-1", "name": "Chili", "recipeCategory": [{"name": "Dinner"}]}],
+        cook_dates=[datetime.date(2026, 12, 7)],
+        goals="cozy",
+        skip_map={},
+        models=["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"],
+        client=FakeClient(),
+        sleep_fn=lambda s: sleeps.append(s),
+        max_retries_per_model=2,
+    )
+
+    assert len(plan.selected_meals) == 1
+    assert plan.selected_meals[0].recipe_id == "r-1"
+
+    # gemini-4-hydrogen retried once on 503 (2 calls, 1 sleep), gemini-3.8-flash skipped immediately on 429 (1 call),
+    # gemini-3.6-flash succeeded (1 call)
+    called_models = [m for m, _ in calls]
+    assert called_models == ["gemini-4-hydrogen", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"]
+    assert len(sleeps) == 1
+
+    # Verify Gemini 4 omits temperature while Gemini 3.x keeps temperature=0.4
+    assert calls[0][1].temperature is None
+    assert calls[-1][1].temperature == 0.4
+
+
+def test_generate_plan_non_retryable_error_stops_immediately():
+    class FakeAuthError(Exception):
+        def __init__(self):
+            super().__init__("401 UNAUTHENTICATED: bad API key")
+            self.code = 401
+
+    calls = []
+
+    class FakeModels:
+        def generate_content(self, model, contents, config):
+            calls.append(model)
+            raise FakeAuthError()
+
+    class FakeClient:
+        models = FakeModels()
+
+    with pytest.raises(FakeAuthError):
+        generate_plan_with_gemini(
+            api_key="bad-key",  # pragma: allowlist secret
+            recipe_catalog=[{"id": "r-1", "name": "Chili", "recipeCategory": [{"name": "Dinner"}]}],
+            cook_dates=[datetime.date(2026, 12, 7)],
+            goals="cozy",
+            skip_map={},
+            models=["gemini-4-hydrogen", "gemini-3.8-flash"],
+            client=FakeClient(),
+            sleep_fn=lambda _: None,
+        )
+
+    assert calls == ["gemini-4-hydrogen"]
