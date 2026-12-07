@@ -444,7 +444,6 @@ vpn.mattdies.com {
 ntfy.mattdies.com {
 	# https://docs.ntfy.sh/config/#__tabbed_16_5
 	import cloudflare_dns
-	import local_network_only
 	import log_for_app "ntfy"
 	reverse_proxy ntfy:8255
 
