@@ -45,6 +45,8 @@ secrets:
     file: ${SECRETS_DIR}/radarr_api_key
   radarr_4k_api_key:
     file: ${SECRETS_DIR}/radarr_4k_api_key
+  recyclarr_api_key:
+    file: ${SECRETS_DIR}/recyclarr_api_key
 
 services:
   # tv show monitoring + management
@@ -550,14 +552,15 @@ services:
 
   # automatically syncs TRaSH Guides custom formats, release profiles, and quality definitions
   recyclarr:
-    image: ghcr.io/recyclarr/recyclarr:8@sha256:3e9c41b9ec29bbf65fe846864058730d321a21f7695d8c0d9437b73e34d50ad9
+    image: ghcr.io/recyclarr/recyclarr:9@sha256:4973d11b18b5ef09fb226f4161eecb16434ff7e6b43c56d50fceb52fb22c66c7
     container_name: recyclarr
     hostname: recyclarr
     user: 155:65536
     entrypoint: ["/sbin/tini", "--", "/bin/sh", "/scripts/set_secret_vars.sh", "/entrypoint.sh"]
+    command: ["recyclarr-server"]
     environment:
       TZ: America/New_York
-      CRON_SCHEDULE: "@daily"
+      RECYCLARR_API_KEY_FILE: /run/recyclarr_api_key
     volumes:
       - ${DOCKER_DIR}/recyclarr:/config
       - ${SCRIPTS_DIR}/set_secret_vars.sh:/scripts/set_secret_vars.sh:ro
@@ -565,6 +568,8 @@ services:
       - sonarr_api_key
       - radarr_api_key
       - radarr_4k_api_key
+      - source: recyclarr_api_key
+        target: /run/recyclarr_api_key
     networks:
       webapps:
         ipv4_address: 172.19.0.32
