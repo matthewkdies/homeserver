@@ -57,6 +57,7 @@ services:
     environment:
       PUID: 133
       PGID: 65536
+      UMASK: "002"
       TZ: America/New_York
     # healthcheck:
     #   test: curl -f http://localhost:8989/api/v3/health?apikey=${SONARR_API_KEY} || exit 1
@@ -69,6 +70,7 @@ services:
       - ${DATA_DIR}:/data
       - ${DATA2_DIR}:/data2
       - ${DATA3_DIR}:/data3
+      - ${SCRIPTS_DIR}/verify_media_import.sh:/scripts/verify_media_import.sh:ro
     expose:
       - 8989
     networks:
@@ -88,6 +90,7 @@ services:
     environment:
       PUID: 136
       PGID: 65536
+      UMASK: "002"
       TZ: America/New_York
     # healthcheck:
     #   test: curl -f http://localhost:7878/api/v3/health?apikey=${RADARR_API_KEY} || exit 1
@@ -100,6 +103,7 @@ services:
       - ${DATA_DIR}:/data
       - ${DATA2_DIR}:/data2
       - ${DATA3_DIR}:/data3
+      - ${SCRIPTS_DIR}/verify_media_import.sh:/scripts/verify_media_import.sh:ro
     expose:
       - 7878
     networks:
@@ -118,6 +122,7 @@ services:
     environment:
       PUID: 136
       PGID: 65536
+      UMASK: "002"
       TZ: America/New_York
     # healthcheck:
     #   test: curl -f http://localhost:7878/api/v3/health?apikey=${RADARR_4K_API_KEY} || exit 1
@@ -127,7 +132,10 @@ services:
     #   start_period: 30s
     volumes:
       - radarr4k_config:/config
+      - ${DATA_DIR}:/data
+      - ${DATA2_DIR}:/data2
       - ${DATA3_DIR}:/data3
+      - ${SCRIPTS_DIR}/verify_media_import.sh:/scripts/verify_media_import.sh:ro
     expose:
       - 17878
     networks:
@@ -148,6 +156,7 @@ services:
     environment:
       PUID: 137
       PGID: 65536
+      UMASK: "002"
       TZ: America/New_York
     # healthcheck:
     #   test: curl -f http://localhost:8686/api/v1/health?apikey=${LIDARR_API_KEY} || exit 1
@@ -205,6 +214,7 @@ services:
     environment:
       PUID: 139
       PGID: 65536
+      UMASK: "002"
       TZ: America/New_York
     # healthcheck:
     #   test: curl -f http://localhost:6767/api/system/status?apikey=${BAZARR_API_KEY} || exit 1
@@ -386,6 +396,7 @@ services:
     environment:
       PUID: 142
       PGID: 65536
+      UMASK: "002"
       TZ: America/New_York
       WEBUI_PORT: 8090
       DOCKER_MODS: ghcr.io/gabe565/linuxserver-mod-vuetorrent # https://github.com/arafatamim/linuxserver-io-mod-vuetorrent/issues/8
@@ -589,6 +600,7 @@ services:
     environment:
       PUID: 158
       PGID: 65536
+      UMASK: "002"
       TZ: America/New_York
       SQLITE_DB_PATH: /app/data/sqlite.db
     volumes:
