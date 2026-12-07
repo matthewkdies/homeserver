@@ -63,7 +63,11 @@ services:
     restart: unless-stopped
     pid: host
     environment:
-      QUERY_APPS_INFO: "true"
+      NVIDIA_DRIVER_CAPABILITIES: utility
+    command:
+      - '--collect.compute-apps'
+      - '--collect.graphics-apps'
+      - '--collect.pcie-throughput'
     deploy:
       resources:
         reservations:
