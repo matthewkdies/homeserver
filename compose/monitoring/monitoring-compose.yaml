@@ -58,7 +58,7 @@ services:
         ipv4_address: 172.19.0.35
 
   nvidia-gpu-exporter:
-    image: utkuozdemir/nvidia_gpu_exporter:2.0.0@sha256:bd7ca0426cbfd4a5e5b33625b873541c5da58c52569f9e141db8e76c7d3e9256
+    image: utkuozdemir/nvidia_gpu_exporter:2.1.0@sha256:3d5e7a9fbd43165f86a317845debeb686fdd3a0fa3950d37bc0a75e352269d6f
     container_name: nvidia-gpu-exporter
     restart: unless-stopped
     pid: host
