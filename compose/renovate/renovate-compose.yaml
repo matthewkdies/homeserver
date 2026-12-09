@@ -10,7 +10,7 @@ secrets:
 
 services:
   renovate:
-    image: renovate/renovate:45.20.6@sha256:c60d43d666c2eada70337019be504512fccfb773b6029cea27b4ed7ea354e595
+    image: renovate/renovate:45.24.5@sha256:7b3a6f51331bbb24196f26effbf7b046ae2ac8672394b16209dc6b0eca153527
     user: "12021:144"
     volumes:
       - ${COMPOSE_DIR}/renovate/config.js:/usr/src/app/config.js:ro
