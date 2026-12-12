@@ -1,4 +1,4 @@
-FROM ghcr.io/mm503/tautulli-exporter:latest@sha256:b3c9a3976cc30c42f9217c1bdef2819e43defa2bf36eee85b50fd7bc5aa8a89d AS tautulli-binary
+FROM ghcr.io/mm503/tautulli-exporter:latest@sha256:3cc1c29c7444a9b49296c740028f98778384511a486771edc40a5b73c3ecb912 AS tautulli-binary
 FROM druggeri/nut_exporter:3.3.0@sha256:276460d141c732772f8b1fcd785a7de272473e6d39fd85c32b163efc2999cb9a AS nut-binary
 
 FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS base
