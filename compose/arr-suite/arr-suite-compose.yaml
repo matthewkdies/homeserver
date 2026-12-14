@@ -269,7 +269,7 @@ services:
 
   # transcoding of video files
   tdarr:
-    image: ghcr.io/haveagitgat/tdarr:latest@sha256:335e6744d751a96633732fc45aa3e16b895d25ba20525b7179866c4b697203ff
+    image: ghcr.io/haveagitgat/tdarr:latest@sha256:2a77b7a641e1d9b10e59d51b6cd3d118529f821328be4cefeb08b496704e19fc
     container_name: tdarr
     hostname: tdarr
     deploy:
