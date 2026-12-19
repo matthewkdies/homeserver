@@ -83,7 +83,7 @@ services:
     restart: unless-stopped
 
   authelia-postgres-db:
-    image: postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+    image: postgres:19@sha256:20b384dbfbfa8097f8714aac02995252948d22b8592121637f3dac525d031752
     container_name: authelia-postgres
     hostname: authelia-postgres
     mem_limit: 1g
