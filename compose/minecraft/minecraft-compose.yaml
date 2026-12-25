@@ -12,7 +12,7 @@
 
 services:
   spigotserver:
-    image: itzg/minecraft-server:java25@sha256:1065421b13390309df56def94dc413bc113eb0525115f8d00af968a09886a761
+    image: itzg/minecraft-server:java25@sha256:0958b55bc7300884b8453d9755aafa7f7122c216bd01d1c8dd3e4db9fabf260e
     container_name: minecraft
     hostname: minecraft
     environment:
