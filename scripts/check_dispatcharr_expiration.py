@@ -259,7 +259,7 @@ def main():
         log_message("ERROR: DISPATCHARR_API_KEY environment variable is not set.", args.log_file)
         sys.exit(1)
 
-    dispatcharr_url = os.environ.get("DISPATCHARR_URL", "http://172.19.0.15:9191")
+    dispatcharr_url = os.environ.get("DISPATCHARR_URL", "http://172.19.0.43:9191")
     ntfy_url = os.environ.get("NTFY_URL", "https://ntfy.mattdies.com")
     ntfy_topic = os.environ.get("NTFY_DISPATCHARR_TOPIC", "dispatcharr-IqCDjkHMeeaNqc0v")
     ntfy_token = os.environ.get("NTFY_TOKEN")

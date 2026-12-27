@@ -39,6 +39,10 @@ secrets:
     file: ${SECRETS_DIR}/gluetun_wireguard_private_key
   wireguard-addresses:
     file: ${SECRETS_DIR}/gluetun_wireguard_addresses
+  iptv-wireguard-private-key:
+    file: ${SECRETS_DIR}/gluetun_iptv_wireguard_private_key
+  iptv-wireguard-addresses:
+    file: ${SECRETS_DIR}/gluetun_iptv_wireguard_addresses
   sonarr_api_key:
     file: ${SECRETS_DIR}/sonarr_api_key
   radarr_api_key:
@@ -354,7 +358,6 @@ services:
       # since gluetun acts as a network, everything that runs on it needs exposed here
       # so in order to expose apps on the VPN to the internet, we need to expose ports here
       - 8090 # qbittorrent
-      - 9191 # dispatcharr
     ports:
       - 8888:8888/tcp # HTTP proxy (tunnels HTTP and HTTPS through TCP)
       - 8388:8388/tcp # Shadowsocks proxy server (protocol based on SOCKS5 with an encryption layer, tunnels TCP+UDP)
@@ -381,6 +384,45 @@ services:
     networks:
       webapps:
         ipv4_address: 172.19.0.15 # static IP for in-app config
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    labels:
+      - com.centurylinklabs.watchtower.enable=false # manually update, so that network is up
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  # dedicated VPN client container for IPTV (Dispatcharr)
+  gluetun-iptv:
+    image: qmcgaw/gluetun:v3@sha256:b395fc6795b153dbbbee49e30a44b3684dc111e924d4ccdf0b48d9c42a40a3f6
+    container_name: gluetun-iptv
+    hostname: gluetun-iptv
+    cap_add:
+      - NET_ADMIN
+    expose:
+      - 9191 # dispatcharr
+    volumes:
+      - gluetun_iptv_config:/gluetun
+    environment:
+      PUID: 132
+      PGID: 132
+      VPN_SERVICE_PROVIDER: mullvad
+      VPN_TYPE: wireguard
+      WIREGUARD_PRIVATE_KEY_SECRETFILE: /run/secrets/iptv-wireguard-private-key
+      WIREGUARD_ADDRESSES_SECRETFILE: /run/secrets/iptv-wireguard-addresses
+      SERVER_COUNTRIES: USA
+      SERVER_CITIES: New York NY
+      TZ: America/New_York
+      HTTPPROXY: off
+      SHADOWSOCKS: off
+      FIREWALL_OUTBOUND_SUBNETS: 172.19.0.0/16,10.144.88.0/24
+      UPDATER_PERIOD: 24h
+    secrets:
+      - iptv-wireguard-private-key
+      - iptv-wireguard-addresses
+    networks:
+      webapps:
+        ipv4_address: 172.19.0.43 # static IP for in-app config
     devices:
       - /dev/net/tun:/dev/net/tun
     labels:
@@ -544,9 +586,9 @@ services:
     image: ghcr.io/dispatcharr/dispatcharr:0.35.1@sha256:0885574e929b77e7b7d2f5ab9715b0b731dc84757411a9543aeb6acef35673f5
     container_name: dispatcharr
     restart: unless-stopped
-    network_mode: service:gluetun
+    network_mode: service:gluetun-iptv
     depends_on:
-      gluetun:
+      gluetun-iptv:
         condition: service_healthy
     environment:
       - TZ=America/New_York
@@ -648,6 +690,7 @@ volumes:
   overseerr_config:
   flaresolverr_config:
   gluetun_config:
+  gluetun_iptv_config:
   qbittorrent_config:
   soulseek_data:
   soulseek_config:

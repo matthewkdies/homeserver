@@ -146,6 +146,12 @@ SERVICE_METADATA: dict[str, dict[str, str]] = {
         "desc": "Secure VPN client container routing download traffic",
         "access": "Internal VPN Client",
     },
+    "gluetun-iptv": {
+        "name": "Gluetun (IPTV)",
+        "category": "Media & Streaming",
+        "desc": "Dedicated VPN client container routing Dispatcharr IPTV traffic",
+        "access": "Internal VPN Client",
+    },
     "qbittorrent": {
         "name": "qBittorrent",
         "category": "Media & Streaming",

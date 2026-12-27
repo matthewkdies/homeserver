@@ -366,7 +366,7 @@ dispatcharr.mattdies.com {
 		copy_headers Remote-User Remote-Groups Remote-Name Remote-Email
 	}
 
-	reverse_proxy gluetun:9191
+	reverse_proxy gluetun-iptv:9191
 }
 
 # will bring this back near the end of every year
